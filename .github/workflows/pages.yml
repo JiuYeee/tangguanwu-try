@@ -1,0 +1,120 @@
+# Turn on GitHub Pages for this static trial.
+# Prefer the branch source (main, folder /). If this token cannot create that
+# site, publish the repository root with the Pages deploy action instead.
+name: Publish GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+    steps:
+      - name: Enable Pages from main /
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          api="https://api.github.com/repos/${{ github.repository }}/pages"
+          auth=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2026-03-10" -H "User-Agent: tangguanwu-pages")
+
+          post() {
+            local body="$1"
+            curl -sS -o /tmp/pages-body.json -w "%{http_code}" \
+              -X POST "${auth[@]}" \
+              -H "Content-Type: application/json" \
+              "$api" \
+              -d "$body"
+          }
+
+          summarize() {
+            python3 - << 'PY'
+          import json
+          raw = open("/tmp/pages-body.json", encoding="utf-8").read()
+          print(raw[:2000])
+          try:
+              data = json.loads(raw)
+          except Exception:
+              raise SystemExit(0)
+          source = data.get("source") or {}
+          print("html_url=", data.get("html_url"))
+          print("build_type=", data.get("build_type"))
+          print("source_branch=", source.get("branch"))
+          print("source_path=", source.get("path"))
+          print("status=", data.get("status"))
+          PY
+          }
+
+          echo "Trying legacy branch source main /"
+          code="$(post '{"build_type":"legacy","source":{"branch":"main","path":"/"}}')"
+          echo "legacy_http=${code}"
+          summarize
+          if [ "$code" = "201" ] || [ "$code" = "409" ]; then
+            echo "mode=legacy" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Reading current Pages site"
+          get_code="$(curl -sS -o /tmp/pages-body.json -w "%{http_code}" "${auth[@]}" "$api")"
+          echo "get_http=${get_code}"
+          summarize
+          if [ "$get_code" = "200" ]; then
+            build_type="$(python3 -c 'import json; print(json.load(open("/tmp/pages-body.json")).get("build_type") or "")')"
+            if [ "$build_type" = "legacy" ]; then
+              echo "mode=legacy" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "mode=workflow" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Trying GitHub Actions as the Pages source"
+          code="$(post '{"build_type":"workflow"}')"
+          echo "workflow_http=${code}"
+          summarize
+          if [ "$code" = "201" ] || [ "$code" = "409" ]; then
+            echo "mode=workflow" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Could not enable GitHub Pages"
+          exit 1
+
+  deploy:
+    needs: enable
+    if: needs.enable.outputs.mode == 'workflow'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Stage site root
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          tar -C "$GITHUB_WORKSPACE" --exclude .git --exclude .github -cf - . | tar -C "$RUNNER_TEMP/site" -xf -
+          test -f "$RUNNER_TEMP/site/index.html"
+          test -f "$RUNNER_TEMP/site/app.js"
+          test -f "$RUNNER_TEMP/site/assets/textures/game/jar-cyan-open.png"
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
