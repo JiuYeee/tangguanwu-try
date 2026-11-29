@@ -62,6 +62,8 @@ var MSG = {
   deliverNotNeeded: "\u8BA2\u5355\u4E0D\u9700\u8981\u8FD9\u79CD\u989C\u8272\uFF0C\u6216\u8FD9\u79CD\u989C\u8272\u5DF2\u7ECF\u4EA4\u6EE1\u3002",
   deliverSlotTaken: "\u8D27\u67B6\u8BE5\u4F4D\u5DF2\u6709\u7F50\u3002",
   deliverNotShelf: "\u8BF7\u70B9\u4EA4\u8D27\u67B6\u4E0A\u7684\u7A7A\u4F4D\u3002",
+  deliverNeedPackedFirst: "\u8BF7\u5148\u70B9\u5DF2\u7ECF\u5C01\u597D\u7684\u7F50\u5B50\uFF0C\u518D\u70B9\u8D27\u67B6\u7A7A\u4F4D\u3002",
+  adEmptyOnce: "\u8FD9\u4E00\u6B21\u770B\u4E0D\u6210\u3002\u5DF2\u53D1\u7684 1 \u679A\u5E78\u8FD0\u7CD6\u8FD8\u5728\uFF0C\u4E0D\u770B\u4E5F\u53EF\u4EE5\u79BB\u5F00\u3002",
   retrieveNotEmpty: "\u8BF7\u70B9\u53F0\u4E0A\u4E00\u4E2A\u7A7A\u683C\u6765\u53D6\u56DE\u3002",
   unsealNotPacked: "\u53EA\u6709\u5DF2\u5C01\u88C5\u3001\u8FD8\u5728\u53F0\u4E0A\u7684\u7F50\u53EF\u4EE5\u62C6\u5C01\u3002",
   sealNotOpen: "\u53EA\u6709\u5DF2\u6253\u5F00\u7684\u7F50\u53EF\u4EE5\u5C01\u88C5\u3002",
@@ -440,7 +442,7 @@ var RuleEngine = class {
       if (snap.selection.kind === "jar") {
         return this.doDeliver(slot);
       }
-      return reject(this.state.snapshot, MSG.deliverNotShelf, "empty_shelf");
+      return reject(this.state.snapshot, MSG.deliverNeedPackedFirst, "empty_shelf");
     }
     snap.selection = { kind: "shelf", slotIndex: slot };
     snap.preview = null;
@@ -665,6 +667,7 @@ var RuleEngine = class {
     const live = this.jarById(next, jar.id);
     live.status = "packed";
     this.selectJar(next, live);
+    next.preview = null;
     return this.applyStepped(next, [{ type: "Sealed", jarId: live.id }]);
   }
   doUnseal() {
@@ -1391,6 +1394,9 @@ var COLLECTION_DEFINED = [
   }
 ];
 var UNIQUE_DEFINED = COLLECTION_DEFINED.length;
+function collectionDisplayName(id) {
+  return COLLECTION_DEFINED.find((e) => e.id === id)?.name ?? id;
+}
 function keyOf(color, recipe) {
   const c = recipeCounts(recipe);
   return `${color}|rose:${c.rose}|ochre:${c.ochre}|cyan:${c.cyan}`;
@@ -1602,6 +1608,8 @@ var GameApp = class {
     this.currentLevelId = null;
     this.loadReady = false;
     this.leavingSettlement = false;
+    /** 本次结算里已经点过一次空实现广告。按钮应隐藏或停用，提示保留。 */
+    this.doubleAdAttempted = false;
     this.applyLoad(this.savePort.load());
   }
   applyLoad(loaded) {
@@ -1802,7 +1810,7 @@ var GameApp = class {
   }
   /**
    * 点击「看广告，所得幸运糖 x2」。网页空实现立即失败：保留已发的 1 枚，不挡住离开。
-   * 同一结算菜单内若尚未成功翻倍，入口可再试。
+   * 网页空实现点过一次后，界面隐藏或停用该按钮，提示保留；已发幸运糖不扣回。
    */
   tryWatchDouble() {
     if (!this.award?.canOfferDouble) {
@@ -1820,8 +1828,9 @@ var GameApp = class {
       this.notice = { text: "\u672C\u6B21\u6240\u5F97\u5DF2\u53D8\u4E3A 2 \u679A\u5E78\u8FD0\u7CD6\u3002", tone: "ok" };
       return { doubled: true, message: this.notice.text };
     }
+    this.doubleAdAttempted = true;
     this.notice = {
-      text: "\u8FD9\u4E00\u6B21\u6CA1\u6709\u770B\u6210\u3002\u5DF2\u53D1\u7684 1 \u679A\u5E78\u8FD0\u7CD6\u8FD8\u5728\uFF0C\u4E0D\u770B\u4E5F\u53EF\u4EE5\u79BB\u5F00\u3002",
+      text: MSG.adEmptyOnce,
       tone: "info"
     };
     return { doubled: false, message: this.notice.text };
@@ -1880,6 +1889,7 @@ var GameApp = class {
       const applied = applyWinToSave(this.save, result.snapshot);
       this.save = applied.save;
       this.award = applied.award;
+      this.doubleAdAttempted = false;
       this.persist();
       this.screen = "settlement";
       this.notice = null;
@@ -2282,7 +2292,7 @@ function viewCatalog() {
     });
     grid.append(btn);
   }
-  card.append(grid);
+  card.append(grid, el("p", "hint catalog-scroll-hint", "1\u201312 \u5173\u90FD\u5728\u8FD9\u5757\u677F\u91CC\u3002\u82E5\u7B2C\u56DB\u5217\u6216\u4E0B\u6392\u770B\u4E0D\u5168\uFF0C\u8BF7\u5728\u672C\u677F\u5185\u5DE6\u53F3\u6216\u4E0A\u4E0B\u6ED1\u52A8\u3002"));
   const entry = el("div", "shop-entry");
   const shopBtn = el("button", "primary", "\u8FDB\u5165\u5C0F\u5E97");
   shopBtn.addEventListener("click", () => {
@@ -2317,7 +2327,7 @@ function viewLevel() {
     render();
   });
   const title = el("div", "title");
-  title.append(el("h2", "", `\u7B2C${levelNumber(level.id)}\u5173 \xB7 \u5F00\u5408\u817E\u4F4D`), el("p", "", level.teaching));
+  title.append(el("h2", "", `\u7B2C${levelNumber(level.id)}\u5173 \xB7 \u5F00\u5408\u817E\u4F4D`));
   const music = el("button", "icon-btn music-btn" + (app.save.settings.music ? "" : " muted"));
   music.append(img(TEXTURE.ui.btnMusic, app.save.settings.music ? "\u97F3\u4E50\u5F00" : "\u97F3\u4E50\u5173"));
   music.addEventListener("click", () => {
@@ -2326,15 +2336,23 @@ function viewLevel() {
     render();
   });
   top.append(back, title, music);
+  const teaching = el("p", "teaching-line", level.teaching);
   const row = el("div", "orders-row");
   const order = el("div", "order-card");
   order.style.backgroundImage = `url("${src(TEXTURE.ui.orderCardFrame)}")`;
   const jars = el("div", "order-well");
   for (const o of snap.orders) {
     for (let i = 0; i < o.count; i++) {
-      const pic = img(jarTexture(o.color, i < o.delivered ? "packed" : "sealed"), jarName(o.color));
-      if (i < o.delivered) pic.classList.add("delivered");
-      jars.append(pic);
+      const delivered = i < o.delivered;
+      const wrap = el("span", "order-jar" + (delivered ? " is-delivered" : ""));
+      const pic = img(jarTexture(o.color, delivered ? "packed" : "sealed"), jarName(o.color));
+      wrap.append(pic);
+      if (delivered) {
+        const mark = el("span", "order-check");
+        mark.append(img(TEXTURE.ui.orderCardChecked, "\u5DF2\u4EA4"));
+        wrap.append(mark);
+      }
+      jars.append(wrap);
     }
   }
   order.append(jars, el("p", "order-caption", formatOrderLine(level.orders)));
@@ -2355,14 +2373,17 @@ function viewLevel() {
     });
     slots.append(slot);
   });
-  shelf.append(slots, el("p", "order-caption", `\u7A7A\u4F4D\u5F85\u4EA4 \xB7 \u672C\u5173 ${snap.shelf.length} \u683C`));
+  const emptySlots = snap.shelf.filter((id) => !id).length;
+  const shelfCaption = emptySlots === 0 ? "\u8D27\u67B6\u5DF2\u6EE1\uFF0C\u6CA1\u6709\u7A7A\u4F4D" : `\u7A7A\u4F4D\u5F85\u4EA4 \xB7 \u8FD8\u5269 ${emptySlots} \u683C`;
+  shelf.append(slots, el("p", "order-caption", shelfCaption));
   row.append(order, shelf);
   const board = el("div", "board");
   board.style.gridTemplateColumns = `repeat(${snap.width}, 1fr)`;
   board.dataset.step = String(snap.step);
   board.dataset.status = snap.status;
   const previewMap = /* @__PURE__ */ new Map();
-  if (snap.preview) {
+  const showPreview = Boolean(snap.preview) && snap.status !== "failed" && app.screen !== "fail";
+  if (showPreview && snap.preview) {
     for (const c of snap.preview.cells) {
       if (c.cell) previewMap.set(`${c.cell.col},${c.cell.row}`, { ok: c.ok, color: c.color });
     }
@@ -2387,8 +2408,10 @@ function viewLevel() {
         node.dataset.jarStatus = jar.status;
         node.dataset.jarId = jar.id;
         node.append(img(jarTexture(jar.color, jar.status), jarName(jar.color)));
-      } else if (candy) node.append(img(TEXTURE.candy[candy.color], candyName(candy.color)));
-      else if (pv) {
+      } else if (candy) {
+        node.append(img(TEXTURE.candy[candy.color], candyName(candy.color)));
+      }
+      if (pv) {
         if (!pv.ok) {
           const mark = img(TEXTURE.ui.ghostInvalid, "\u4E0D\u53EF\u5360");
           mark.className = "ghost-mark";
@@ -2427,12 +2450,16 @@ function viewLevel() {
     });
     confirmWrap.append(cancel);
   }
-  const mixed = unloadPicker(snap);
+  const readyToSeal = canSealSelected(snap);
+  const mixed = readyToSeal ? null : unloadPicker(snap);
   if (mixed) confirmWrap.append(mixed);
   const status = el("p", "status-line");
   if (app.notice) {
     status.classList.add(app.notice.tone);
     status.textContent = app.notice.text;
+  } else if (readyToSeal) {
+    status.classList.add("ok");
+    status.textContent = "\u914D\u65B9\u5DF2\u88C5\u6EE1\uFF0C\u4E0B\u4E00\u6B65\u8BF7\u70B9\u300C\u5C01\u88C5\u300D\u3002";
   } else if (canOpen && snap.preview) {
     const bad = snap.preview.cells.filter((c) => !c.ok).length;
     status.textContent = bad ? "\u6307\u5B9A\u683C\u4E0D\u591F\u3002\u53D6\u6D88\u9884\u89C8\u4E0D\u4F1A\u5931\u8D25\uFF1B\u82E5\u4ECD\u786E\u8BA4\u6253\u5F00\uFF0C\u672C\u5173\u4F1A\u5931\u8D25\u3002" : "\u9884\u89C8\uFF1A\u6307\u5B9A\u683C\u90FD\u7A7A\u7740\u3002\u518D\u6309\u300C\u6253\u5F00\u300D\u624D\u4F1A\u771F\u6B63\u5C55\u5F00\u3002";
@@ -2451,7 +2478,7 @@ function viewLevel() {
     app.undo();
     render();
   });
-  const seal = el("button", "enamel-btn");
+  const seal = el("button", "enamel-btn" + (readyToSeal ? " seal-ready" : ""));
   const sealLabel = sealButtonLabel(snap);
   const sealIcon = sealLabel === "\u62C6\u5C01" ? TEXTURE.ui.iconUnseal : TEXTURE.ui.iconSeal;
   seal.append(img(sealIcon, ""), el("span", "enamel-label", sealLabel));
@@ -2468,7 +2495,7 @@ function viewLevel() {
   enamelTray.append(undo, seal, restart);
   tray.append(enamelTray);
   status.setAttribute("data-role", "status-line");
-  root.append(top, row, board, confirmWrap, status, tray);
+  root.append(top, teaching, row, board, confirmWrap, status, tray);
   if (app.saveWarning) root.append(el("p", "warn", app.saveWarning));
   if (app.screen === "fail") root.append(failOverlay());
   if (app.screen === "settlement" && app.award) root.append(settleOverlay());
@@ -2490,6 +2517,13 @@ function selectedBoardCell(snap) {
     return snap.candies.find((c) => c.id === snap.selection.candyId)?.cell ?? null;
   }
   return null;
+}
+function canSealSelected(snap) {
+  if (snap.selection.kind !== "jar") return false;
+  const jar = snap.jars.find((j) => j.id === snap.selection.jarId);
+  if (!jar || jar.status !== "open") return false;
+  const { missing, extra } = recipeDiff(jar.loaded, jar.def.recipe);
+  return missing.length === 0 && extra.length === 0;
 }
 function sealButtonLabel(snap) {
   if (snap.selection.kind === "jar") {
@@ -2552,18 +2586,26 @@ function settleOverlay() {
   }
   sheet.append(box);
   const bits = [];
-  if (award.collectionHits.length) bits.push(`\u672C\u5C40\u5165\u5178\uFF1A${award.collectionHits.join("\u3001")}`);
-  if (award.newCollectionIds.length) bits.push(`\u65B0\u70B9\u4EAE\uFF1A${award.newCollectionIds.join("\u3001")}`);
+  if (award.collectionHits.length) {
+    bits.push(`\u672C\u5C40\u5165\u5178\uFF1A${award.collectionHits.map(collectionDisplayName).join("\u3001")}`);
+  }
+  if (award.newCollectionIds.length) {
+    bits.push(`\u65B0\u70B9\u4EAE\uFF1A${award.newCollectionIds.map(collectionDisplayName).join("\u3001")}`);
+  }
   if (award.newDecorations.length) bits.push(`\u65B0\u88C5\u4FEE / \u5916\u89C2\uFF1A${award.newDecorations.map((d) => d.name).join("\u3001")}`);
-  else if (award.firstClear) bits.push("\u672C\u5C40\u6CA1\u6709\u65B0\u88C5\u4FEE\u6216\u8FC7\u5173\u89E3\u9501\u7684\u65B0\u5916\u89C2");
+  else if (award.firstClear) bits.push("\u672C\u5C40\u6CA1\u6709\u65B0\u7684\u88C5\u4FEE\u6216\u5916\u89C2");
   if (bits.length) sheet.append(el("p", "hint", bits.join("  ")));
   if (award.canOfferDouble) {
-    const ad = el("button", "secondary", "\u770B\u5E7F\u544A\uFF0C\u6240\u5F97\u5E78\u8FD0\u7CD6 \xD72");
-    ad.addEventListener("click", () => {
-      app.tryWatchDouble();
-      render();
-    });
-    sheet.append(ad, el("p", "hint", "\u4EC5\u7B2C\u4E00\u6B21\u901A\u5173\u53EF\u52A0\u500D\uFF0C\u91CD\u6253\u4E0D\u51FA\u73B0\u3002\u7F51\u9875\u8BD5\u73A9\u5E7F\u544A\u662F\u5173\u95ED\u7684\u7A7A\u5B9E\u73B0\uFF0C\u4E0D\u770B\u4E5F\u80FD\u79BB\u5F00\u3002"));
+    if (!app.doubleAdAttempted) {
+      const ad = el("button", "secondary", "\u770B\u5E7F\u544A\uFF0C\u6240\u5F97\u5E78\u8FD0\u7CD6 \xD72");
+      ad.setAttribute("data-role", "watch-double");
+      ad.addEventListener("click", () => {
+        app.tryWatchDouble();
+        render();
+      });
+      sheet.append(ad);
+    }
+    sheet.append(el("p", "hint", "\u4EC5\u7B2C\u4E00\u6B21\u901A\u5173\u53EF\u52A0\u500D\uFF0C\u91CD\u6253\u4E0D\u51FA\u73B0\u3002\u7F51\u9875\u8BD5\u73A9\u5E7F\u544A\u662F\u5173\u95ED\u7684\u7A7A\u5B9E\u73B0\uFF0C\u4E0D\u770B\u4E5F\u80FD\u79BB\u5F00\u3002"));
   }
   const next = el("button", "primary", "\u4E0B\u4E00\u5173");
   next.addEventListener("click", () => {
@@ -2601,8 +2643,15 @@ function viewShop() {
   mid.append(el("h2", "", "\u5C0F\u5E97"), el("p", "", decoSubtitle()));
   top.append(back, mid, ticketChip());
   const scene = el("div", "shop-scene");
-  scene.append(img(TEXTURE.ui.storefront, "\u5C0F\u5E97"));
+  const hero = img(TEXTURE.ui.storefront, "\u5C0F\u5E97");
+  hero.className = "hero";
+  scene.append(hero);
   const installed = app.save.decorations.installedIds;
+  if (installed.includes("DEC-003")) {
+    const lamp = img(TEXTURE.ui.lamp, "\u6696\u5149\u6302\u706F");
+    lamp.className = "deco-lamp";
+    scene.append(lamp);
+  }
   if (!installed.length) {
     scene.append(el("div", "empty-note", "\u5E97\u91CC\u8FD8\u7A7A\u7740\uFF0C\u8D27\u67B6\u4E5F\u8FD8\u6CA1\u652F\u4E0A\u3002\u8FC7\u5173\u540E\u4F1A\u6162\u6162\u6536\u62FE\u50CF\u6837\u3002"));
   } else {
